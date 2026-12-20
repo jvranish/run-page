@@ -42,6 +42,7 @@ run-page <url> [options]
 
 - `-t, --timeout <ms>` - Timeout in milliseconds (default: 30000)
 - `-p, --done-pattern <regex>` - Regex pattern to detect completion (default: `^DONE:(\d+)$`)
+- `-s, --serve <dir>` - Serve `<dir>` on a free local port for the run, and load `<url>` as a path in it (see [Serving a directory](#serving-a-directory))
 - `-b, --browser <name>` - `chrome` (default) or `firefox`
 - `--headed` - Show the browser window instead of running headless
 - `--no-webgpu` - Don't turn WebGPU on (see [WebGPU](#webgpu))
@@ -70,6 +71,9 @@ run-page test.html --done-pattern "^TEST_COMPLETE:(\d+)$"
 # Disable colors
 run-page test.html --no-color
 
+# Serve the current directory for the run, and load tests/index.html from it
+run-page tests/index.html --serve .
+
 # In Firefox, with the window showing
 run-page test.html --browser firefox --headed
 
@@ -77,6 +81,19 @@ run-page test.html --browser firefox --headed
 run-page test.html --browser-arg --lang=fr
 run-page test.html --browser firefox --pref layout.css.devPixelsPerPx=2
 ```
+
+### Serving a directory
+
+Pages that use ES modules, `fetch()` or WebGPU need to be loaded over HTTP, not
+from a `file://` URL. With `--serve <dir>`, `run-page` serves that directory
+itself for the length of the run, on a free port of `127.0.0.1`, and the URL
+argument is a path in it (a query string is fine: `tests/index.html?only=math`).
+
+Every run gets its own server and port, so runs from different checkouts or
+worktrees at once each see their own files. The server sends files with their
+usual content types and `Cache-Control: no-store`, returns 404 for anything
+outside the directory or hidden (a path part starting with `.`, like `.git`),
+and serves a directory's `index.html`.
 
 ### Browsers
 
@@ -122,7 +139,7 @@ You can customize this pattern with `--done-pattern`.
 
 - **0** - Tests passed (from `DONE:0`)
 - **Non-zero** - Tests failed (from `DONE:<n>` where n > 0)
-- **1** - Timeout, page error, or invalid arguments
+- **1** - Timeout, page error, the page failing to load (an HTTP error), or invalid arguments
 
 
 ## Console Message Types

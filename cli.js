@@ -12,10 +12,12 @@
  * @property {string[]} browserArgs - Extra command-line arguments for the browser
  * @property {Record<string, string | number | boolean>} prefs - Extra Firefox preferences
  * @property {string | undefined} executablePath - Browser binary to run instead of the default
+ * @property {string | undefined} serve - Directory to serve on a free local port; url is a path in it
  */
 
 const puppeteer = require('puppeteer');
 const pc = require('picocolors');
+const { serveDirectory } = require('./serve.js');
 
 const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_DONE_PATTERN = /^DONE:(\d+)$/;
@@ -53,6 +55,7 @@ function parseArgs() {
     browserArgs: [],
     prefs: {},
     executablePath: undefined,
+    serve: undefined,
   };
 
   let url = null;
@@ -121,6 +124,16 @@ function parseArgs() {
       continue;
     }
 
+    if (arg === '-s' || arg === '--serve') {
+      const value = args[++i];
+      if (!value) {
+        console.error('Error: --serve requires a directory');
+        process.exit(1);
+      }
+      options.serve = value;
+      continue;
+    }
+
     if (arg === '--executable-path') {
       const value = args[++i];
       if (!value) {
@@ -179,6 +192,11 @@ function parseArgs() {
 
   if (Object.keys(options.prefs).length > 0 && options.browser !== 'firefox') {
     console.error('Error: --pref only applies to Firefox (use --browser firefox)');
+    process.exit(1);
+  }
+
+  if (options.serve && /^[a-z][a-z\d+.-]*:/i.test(url)) {
+    console.error('Error: with --serve, give the page as a path in the served directory, e.g. tests/index.html');
     process.exit(1);
   }
 
@@ -298,6 +316,8 @@ Usage:
 Options:
   -t, --timeout <ms>        Timeout in milliseconds (default: 30000)
   -p, --done-pattern <regex> Regex pattern to detect completion (default: "^DONE:(\\\\d+)$")
+  -s, --serve <dir>         Serve <dir> on a free local port for the run, and
+                            load <url> as a path in it (e.g. tests/index.html)
   -b, --browser <name>      chrome (default) or firefox
   --headed                  Show the browser window instead of running headless
   --no-webgpu               Leave WebGPU as the browser has it (see below)
@@ -314,6 +334,7 @@ Examples:
   run-page test.html --timeout 60000
   run-page test.html --done-pattern "^TEST_COMPLETE:(\\\\d+)$"
   run-page test.html --no-color
+  run-page tests/index.html?only=math --serve .
   run-page test.html --browser firefox --headed
   run-page test.html --browser-arg --lang=fr
 
@@ -457,7 +478,11 @@ async function runPage(options) {
   });
 
   try {
-    await page.goto(normalizedUrl, { waitUntil: 'domcontentloaded' });
+    const response = await page.goto(normalizedUrl, { waitUntil: 'domcontentloaded' });
+    // A page that isn't there would never say it's done: fail now, not at the timeout
+    if (response && response.status() >= 400) {
+      throw new Error(`${normalizedUrl}: HTTP ${response.status()}`);
+    }
   } catch (err) {
     process.stderr.write(`Failed to load URL: ${err.message}\n`);
     await browser.close();
@@ -486,6 +511,18 @@ async function runPage(options) {
     process.exit(0);
   }
 
+  let server;
+  if (options.serve) {
+    try {
+      server = await serveDirectory(options.serve);
+    } catch (err) {
+      console.error(`Error: Can't serve ${options.serve}: ${err.message}`);
+      process.exit(1);
+    }
+    options.url = new URL(options.url.replace(/^\.?\//, ''), `${server.origin}/`).href;
+  }
+
   const exitCode = await runPage(options);
+  await server?.close();
   process.exit(exitCode);
 })();

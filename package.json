@@ -1,6 +1,6 @@
 {
   "name": "run-page",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Run a web page in headless Chrome or Firefox and capture console output",
   "main": "cli.js",
   "bin": {
@@ -27,7 +27,7 @@
   "license": "MIT",
   "type": "commonjs",
   "engines": {
-    "node": ">=14"
+    "node": ">=18.2"
   },
   "dependencies": {
     "puppeteer": "^24.40.0",
