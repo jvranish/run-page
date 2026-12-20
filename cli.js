@@ -28,8 +28,12 @@ const LINUX_CHROME_WEBGPU_ARGS = [
   '--use-angle=vulkan',
 ];
 
-// Firefox leaves WebGPU off on some platforms (Linux, for one).
-const FIREFOX_WEBGPU_PREFS = { 'dom.webgpu.enabled': true };
+// Firefox leaves WebGPU off on some platforms (Linux, for one), and headless
+// it blocklists WebGPU even where it's on.
+const FIREFOX_WEBGPU_PREFS = {
+  'dom.webgpu.enabled': true,
+  'gfx.webgpu.ignore-blocklist': true,
+};
 
 /**
  * Parse command line arguments
@@ -315,9 +319,10 @@ Examples:
 
 WebGPU:
   On by default where the browser leaves it off: Firefox gets the
-  dom.webgpu.enabled pref, and Chrome on Linux runs on Vulkan with
-  --enable-unsafe-webgpu (headless, in Chrome's headless shell, which gets the
-  GPU). --no-webgpu launches the browser without these.
+  dom.webgpu.enabled and gfx.webgpu.ignore-blocklist prefs, and Chrome on
+  Linux runs on Vulkan with --enable-unsafe-webgpu (headless, in Chrome's
+  headless shell, which gets the GPU). --no-webgpu launches the browser
+  without these.
 
 Environment Variables:
   NO_COLOR                  Disable colored output

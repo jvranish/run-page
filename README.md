@@ -91,7 +91,8 @@ picks a binary for either.
 WebGPU is turned on where the browser leaves it off, so a page sees the same
 GPU it would in a desktop browser:
 
-- **Firefox**: the `dom.webgpu.enabled` pref.
+- **Firefox**: the `dom.webgpu.enabled` pref, and `gfx.webgpu.ignore-blocklist`,
+  since headless Firefox blocklists WebGPU.
 - **Chrome on Linux**: `--enable-unsafe-webgpu`, with Chrome and WebGL on the
   GPU through Vulkan (`--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan
   --use-angle=vulkan`). Headless, it runs in Chrome's headless shell, since
