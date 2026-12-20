@@ -1,6 +1,6 @@
 # run-page
 
-Run a web page in headless Chrome and capture console output.
+Run a web page in headless Chrome or Firefox and capture console output.
 
 A minimal CLI tool for running web-based tests without a testing framework. Your tests live in the page itself - just use `console.log()` to report results.
 
@@ -15,7 +15,7 @@ Made by Claude, but I personally use it frequently.
 
 ## How It Works
 
-1. **Opens the URL** in a headless Chrome browser
+1. **Opens the URL** in a headless Chrome (or Firefox) browser
 2. **Captures `console.log()` output** and prints it to your terminal
 3. **Waits for completion signal** - a console message matching the done pattern
 4. **Exits with the code** from the completion message
@@ -42,6 +42,12 @@ run-page <url> [options]
 
 - `-t, --timeout <ms>` - Timeout in milliseconds (default: 30000)
 - `-p, --done-pattern <regex>` - Regex pattern to detect completion (default: `^DONE:(\d+)$`)
+- `-b, --browser <name>` - `chrome` (default) or `firefox`
+- `--headed` - Show the browser window instead of running headless
+- `--no-webgpu` - Don't turn WebGPU on (see [WebGPU](#webgpu))
+- `--browser-arg <arg>` - Extra browser command-line argument (repeatable)
+- `--pref <name=value>` - Firefox preference (repeatable)
+- `--executable-path <path>` - Browser binary to run instead of the default
 - `--no-color` - Disable colored output
 - `-h, --help` - Show help message
 - `-v, --version` - Show version number
@@ -63,7 +69,36 @@ run-page test.html --done-pattern "^TEST_COMPLETE:(\d+)$"
 
 # Disable colors
 run-page test.html --no-color
+
+# In Firefox, with the window showing
+run-page test.html --browser firefox --headed
+
+# Extra browser flags or Firefox prefs
+run-page test.html --browser-arg --lang=fr
+run-page test.html --browser firefox --pref layout.css.devPixelsPerPx=2
 ```
+
+### Browsers
+
+Chrome is the one puppeteer downloads when `run-page` is installed. Firefox is
+the one installed on your system (found on the `PATH`, or in the usual place on
+macOS and Windows); if there isn't one, `run-page` falls back to a Firefox
+installed with `npx puppeteer browsers install firefox`. `--executable-path`
+picks a binary for either.
+
+### WebGPU
+
+WebGPU is turned on where the browser leaves it off, so a page sees the same
+GPU it would in a desktop browser:
+
+- **Firefox**: the `dom.webgpu.enabled` pref.
+- **Chrome on Linux**: `--enable-unsafe-webgpu`, with Chrome and WebGL on the
+  GPU through Vulkan (`--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan
+  --use-angle=vulkan`). Headless, it runs in Chrome's headless shell, since
+  Chrome's new headless mode gets no GPU adapter on Linux.
+- **Chrome elsewhere**: unchanged; WebGPU is already on.
+
+`--no-webgpu` launches the browser without any of this.
 
 ### Completion Pattern
 

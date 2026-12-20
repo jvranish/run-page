@@ -6,6 +6,12 @@
  * @property {number} timeout - Timeout in milliseconds before failing
  * @property {RegExp} donePattern - Regex pattern to detect test completion
  * @property {boolean} color - Whether to enable colored output
+ * @property {'chrome' | 'firefox'} browser - Which browser to run the page in
+ * @property {boolean} headed - Show the browser window instead of running headless
+ * @property {boolean} webgpu - Turn WebGPU on where the browser leaves it off
+ * @property {string[]} browserArgs - Extra command-line arguments for the browser
+ * @property {Record<string, string | number | boolean>} prefs - Extra Firefox preferences
+ * @property {string | undefined} executablePath - Browser binary to run instead of the default
  */
 
 const puppeteer = require('puppeteer');
@@ -13,6 +19,17 @@ const pc = require('picocolors');
 
 const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_DONE_PATTERN = /^DONE:(\d+)$/;
+
+// Chrome on Linux ships with WebGPU off. These turn it on, on the GPU through
+// Vulkan, and keep WebGL on the same Vulkan device.
+const LINUX_CHROME_WEBGPU_ARGS = [
+  '--enable-unsafe-webgpu',
+  '--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan',
+  '--use-angle=vulkan',
+];
+
+// Firefox leaves WebGPU off on some platforms (Linux, for one).
+const FIREFOX_WEBGPU_PREFS = { 'dom.webgpu.enabled': true };
 
 /**
  * Parse command line arguments
@@ -26,6 +43,12 @@ function parseArgs() {
     timeout: DEFAULT_TIMEOUT,
     donePattern: DEFAULT_DONE_PATTERN,
     color: shouldUseColor(),
+    browser: 'chrome',
+    headed: false,
+    webgpu: true,
+    browserArgs: [],
+    prefs: {},
+    executablePath: undefined,
   };
 
   let url = null;
@@ -45,6 +68,62 @@ function parseArgs() {
 
     if (arg === '--no-color') {
       options.color = false;
+      continue;
+    }
+
+    if (arg === '-b' || arg === '--browser') {
+      const value = args[++i];
+      if (value !== 'chrome' && value !== 'firefox') {
+        console.error('Error: --browser must be "chrome" or "firefox"');
+        process.exit(1);
+      }
+      options.browser = value;
+      continue;
+    }
+
+    if (arg === '--headed') {
+      options.headed = true;
+      continue;
+    }
+
+    if (arg === '--no-webgpu') {
+      options.webgpu = false;
+      continue;
+    }
+
+    if (arg === '--browser-arg') {
+      const value = args[++i];
+      if (!value) {
+        console.error('Error: --browser-arg requires an argument, e.g. --browser-arg --lang=fr');
+        process.exit(1);
+      }
+      options.browserArgs.push(value);
+      continue;
+    }
+
+    if (arg.startsWith('--browser-arg=')) {
+      options.browserArgs.push(arg.slice('--browser-arg='.length));
+      continue;
+    }
+
+    if (arg === '--pref') {
+      const value = args[++i];
+      const eq = value ? value.indexOf('=') : -1;
+      if (!value || eq <= 0) {
+        console.error('Error: --pref requires name=value');
+        process.exit(1);
+      }
+      options.prefs[value.slice(0, eq)] = parsePrefValue(value.slice(eq + 1));
+      continue;
+    }
+
+    if (arg === '--executable-path') {
+      const value = args[++i];
+      if (!value) {
+        console.error('Error: --executable-path requires a path');
+        process.exit(1);
+      }
+      options.executablePath = value;
       continue;
     }
 
@@ -94,8 +173,93 @@ function parseArgs() {
     process.exit(1);
   }
 
+  if (Object.keys(options.prefs).length > 0 && options.browser !== 'firefox') {
+    console.error('Error: --pref only applies to Firefox (use --browser firefox)');
+    process.exit(1);
+  }
+
   options.url = url;
   return /** @type {RunPageOptions} */ (options);
+}
+
+/**
+ * A Firefox preference value from the command line: true, false and numbers
+ * become themselves, anything else stays a string.
+ * @param {string} text
+ * @returns {string | number | boolean}
+ */
+function parsePrefValue(text) {
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  if (/^-?\d+$/.test(text)) return parseInt(text, 10);
+  return text;
+}
+
+/**
+ * Find an installed Firefox: on the PATH, then where installers put it.
+ * @returns {string | undefined}
+ */
+function findSystemFirefox() {
+  const fs = require('fs');
+  const path = require('path');
+
+  const names = process.platform === 'win32' ? ['firefox.exe'] : ['firefox'];
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  /** @type {string[]} */
+  const candidates = dirs.flatMap(dir => names.map(name => path.join(dir, name)));
+
+  if (process.platform === 'darwin') {
+    candidates.push('/Applications/Firefox.app/Contents/MacOS/firefox');
+  }
+  if (process.platform === 'win32') {
+    for (const dir of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+      if (dir) candidates.push(path.join(dir, 'Mozilla Firefox', 'firefox.exe'));
+    }
+  }
+
+  return candidates.find(file => {
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * How to launch the browser the options ask for
+ * @param {RunPageOptions} options
+ * @returns {import('puppeteer').LaunchOptions}
+ */
+function launchOptions(options) {
+  /** @type {import('puppeteer').LaunchOptions} */
+  const launch = {
+    browser: options.browser,
+    headless: !options.headed,
+    args: [...options.browserArgs],
+  };
+
+  if (options.browser === 'firefox') {
+    // Puppeteer only looks for a Firefox it downloaded itself; prefer the
+    // installed one, and fall back to puppeteer's if there isn't one.
+    const executablePath = options.executablePath ?? findSystemFirefox();
+    if (executablePath) launch.executablePath = executablePath;
+    launch.extraPrefsFirefox = {
+      ...(options.webgpu ? FIREFOX_WEBGPU_PREFS : {}),
+      ...options.prefs,
+    };
+    return launch;
+  }
+
+  if (options.executablePath) launch.executablePath = options.executablePath;
+  if (options.webgpu && process.platform === 'linux') {
+    launch.args = [...LINUX_CHROME_WEBGPU_ARGS, ...options.browserArgs];
+    // Chrome's new headless mode gets no GPU adapter on Linux; the headless
+    // shell does.
+    if (!options.headed) launch.headless = 'shell';
+  }
+  return launch;
 }
 
 /**
@@ -122,7 +286,7 @@ function shouldUseColor() {
  */
 function showHelp() {
   console.log(`
-run-page - Run a web page in headless Chrome and capture console output
+run-page - Run a web page in headless Chrome or Firefox and capture console output
 
 Usage:
   run-page <url> [options]
@@ -130,6 +294,13 @@ Usage:
 Options:
   -t, --timeout <ms>        Timeout in milliseconds (default: 30000)
   -p, --done-pattern <regex> Regex pattern to detect completion (default: "^DONE:(\\\\d+)$")
+  -b, --browser <name>      chrome (default) or firefox
+  --headed                  Show the browser window instead of running headless
+  --no-webgpu               Leave WebGPU as the browser has it (see below)
+  --browser-arg <arg>       Extra browser command-line argument (repeatable)
+  --pref <name=value>       Firefox preference (repeatable)
+  --executable-path <path>  Browser binary to run (default: puppeteer's Chrome;
+                            for Firefox, the installed one)
   --no-color                Disable colored output
   -h, --help                Show this help message
   -v, --version             Show version number
@@ -139,6 +310,14 @@ Examples:
   run-page test.html --timeout 60000
   run-page test.html --done-pattern "^TEST_COMPLETE:(\\\\d+)$"
   run-page test.html --no-color
+  run-page test.html --browser firefox --headed
+  run-page test.html --browser-arg --lang=fr
+
+WebGPU:
+  On by default where the browser leaves it off: Firefox gets the
+  dom.webgpu.enabled pref, and Chrome on Linux runs on Vulkan with
+  --enable-unsafe-webgpu (headless, in Chrome's headless shell, which gets the
+  GPU). --no-webgpu launches the browser without these.
 
 Environment Variables:
   NO_COLOR                  Disable colored output
@@ -219,7 +398,16 @@ function normalizeUrl(url) {
  * @returns {Promise<number>} Exit code
  */
 async function runPage(options) {
-  const browser = await puppeteer.launch({ headless: true });
+  let browser;
+  try {
+    browser = await puppeteer.launch(launchOptions(options));
+  } catch (err) {
+    process.stderr.write(`Failed to launch ${options.browser}: ${err.message}\n`);
+    if (options.browser === 'firefox' && !options.executablePath) {
+      process.stderr.write('Install Firefox, pass --executable-path, or run `npx puppeteer browsers install firefox`\n');
+    }
+    return 1;
+  }
   const page = await browser.newPage();
 
   // Normalize the URL
